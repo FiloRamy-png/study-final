@@ -1,0 +1,432 @@
+// study-final/app.js
+(() => {
+  "use strict";
+
+  const STORAGE_KEY = "study_final_dashboard_v1";
+
+  const defaultState = {
+    tasks: [
+      {
+        id: "t-1",
+        title: "مراجعة Electronics - Lecture PDF",
+        subject: "Electronics",
+        dueDate: new Date().toISOString().slice(0, 10),
+        priority: "high",
+        done: false,
+      },
+      {
+        id: "t-2",
+        title: "حل مسائل Discrete Math",
+        subject: "Discrete Math",
+        dueDate: new Date().toISOString().slice(0, 10),
+        priority: "medium",
+        done: false,
+      },
+    ],
+    exams: [
+      {
+        id: "e-1",
+        subject: "Mathematics 1",
+        date: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
+        room: "Hall A",
+        notes: "مراجعة التكامل والحدود",
+      },
+    ],
+    filter: "all",
+    search: "",
+  };
+
+  let state = loadState();
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return structuredClone(defaultState);
+      const parsed = JSON.parse(raw);
+      return {
+        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : defaultState.tasks,
+        exams: Array.isArray(parsed.exams) ? parsed.exams : defaultState.exams,
+        filter: parsed.filter || "all",
+        search: parsed.search || "",
+      };
+    } catch {
+      return structuredClone(defaultState);
+    }
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (err) {
+      console.error("Failed to save state:", err);
+    }
+  }
+
+  function uid(prefix = "id") {
+    return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function escapeHtml(str = "") {
+    return String(str)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
+  }
+
+  function daysUntil(dateStr) {
+    if (!dateStr) return null;
+    const target = new Date(`${dateStr}T00:00:00`);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return Math.ceil((target - today) / 86400000);
+  }
+
+  function ensureMountRoot() {
+    let mount =
+      document.getElementById("app") ||
+      document.querySelector("main") ||
+      document.body;
+
+    if (!document.getElementById("study-app-root")) {
+      const container = document.createElement("div");
+      container.id = "study-app-root";
+      container.style.cssText = [
+        "max-width:980px",
+        "margin:24px auto",
+        "padding:20px",
+        "font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif",
+        "direction:rtl",
+        "color:#0f172a",
+      ].join(";");
+      mount.appendChild(container);
+    }
+    return document.getElementById("study-app-root");
+  }
+
+  function injectBaseStyles() {
+    if (document.getElementById("study-app-runtime-styles")) return;
+    const style = document.createElement("style");
+    style.id = "study-app-runtime-styles";
+    style.textContent = `
+      #study-app-root .sf-header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px}
+      #study-app-root .sf-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:20px}
+      #study-app-root .sf-card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+      #study-app-root .sf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+      #study-app-root form{display:grid;gap:10px;margin-bottom:14px}
+      #study-app-root input,#study-app-root select,#study-app-root button{padding:9px 12px;border-radius:8px;border:1px solid #cbd5e1;font-size:14px}
+      #study-app-root button{cursor:pointer;background:#0f172a;color:#fff;border:none;font-weight:600}
+      #study-app-root button.secondary{background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1}
+      #study-app-root button.danger{background:#dc2626;color:#fff}
+      #study-app-root .sf-list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+      #study-app-root .sf-item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc}
+      #study-app-root .sf-item.done .sf-title{text-decoration:line-through;opacity:.6}
+      #study-app-root .sf-meta{font-size:12px;color:#475569;display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+      #study-app-root .sf-badge{padding:2px 8px;border-radius:999px;font-size:11px;background:#e2e8f0;color:#0f172a}
+      #study-app-root .sf-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+      #study-app-root .sf-row-actions{display:flex;gap:6px;flex-shrink:0}
+    `;
+    document.head.appendChild(style);
+  }
+
+  function render() {
+    injectBaseStyles();
+    const root = ensureMountRoot();
+
+    const totalTasks = state.tasks.length;
+    const doneTasks = state.tasks.filter((t) => t.done).length;
+    const progress = totalTasks ? Math.round((doneTasks / totalTasks) * 100) : 0;
+
+    const filteredTasks = state.tasks.filter((task) => {
+      const matchesFilter =
+        state.filter === "all" ||
+        (state.filter === "active" && !task.done) ||
+        (state.filter === "done" && task.done);
+
+      const q = state.search.trim().toLowerCase();
+      const matchesSearch =
+        !q ||
+        task.title.toLowerCase().includes(q) ||
+        (task.subject || "").toLowerCase().includes(q);
+
+      return matchesFilter && matchesSearch;
+    });
+
+    const sortedExams = [...state.exams].sort((a, b) =>
+      (a.date || "").localeCompare(b.date || "")
+    );
+
+    root.innerHTML = `
+      <div class="sf-header">
+        <div>
+          <h1 style="margin:0;font-size:24px;">منصة المذاكرة والامتحانات</h1>
+          <div style="font-size:13px;color:#475569;">حفظ تلقائي محلي • متابعة المهام والجدول</div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="secondary" id="sf-export-btn">تصدير JSON</button>
+          <button type="button" class="danger" id="sf-reset-btn">إعادة ضبط</button>
+        </div>
+      </div>
+
+      <section class="sf-stats">
+        <div class="sf-card">
+          <div style="font-size:12px;color:#64748b;">إجمالي المهام</div>
+          <div style="font-size:24px;font-weight:700;">${totalTasks}</div>
+        </div>
+        <div class="sf-card">
+          <div style="font-size:12px;color:#64748b;">المهام المنجزة</div>
+          <div style="font-size:24px;font-weight:700;">${doneTasks}</div>
+        </div>
+        <div class="sf-card">
+          <div style="font-size:12px;color:#64748b;">نسبة الإنجاز</div>
+          <div style="font-size:24px;font-weight:700;">${progress}%</div>
+        </div>
+        <div class="sf-card">
+          <div style="font-size:12px;color:#64748b;">الامتحانات القادمة</div>
+          <div style="font-size:24px;font-weight:700;">${sortedExams.length}</div>
+        </div>
+      </section>
+
+      <div class="sf-grid">
+        <section class="sf-card">
+          <h2 style="margin:0 0 12px;font-size:18px;">المهام اليومية</h2>
+          <form id="sf-task-form">
+            <input type="text" id="sf-task-title" placeholder="اسم المهمة (مثال: حل شيت Electronics)" required />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <input type="text" id="sf-task-subject" placeholder="المادة" />
+              <input type="date" id="sf-task-date" value="${new Date().toISOString().slice(0, 10)}" />
+            </div>
+            <div style="display:grid;grid-template-columns:1fr auto;gap:8px;">
+              <select id="sf-task-priority">
+                <option value="high">أولوية عالية</option>
+                <option value="medium" selected>أولوية متوسطة</option>
+                <option value="low">أولوية منخفضة</option>
+              </select>
+              <button type="submit">إضافة مهمة</button>
+            </div>
+          </form>
+
+          <div class="sf-toolbar">
+            <input type="search" id="sf-search" placeholder="بحث في المهام..." value="${escapeHtml(state.search)}" style="flex:1;min-width:140px;" />
+            <button type="button" class="${state.filter === "all" ? "" : "secondary"}" data-filter="all">الكل</button>
+            <button type="button" class="${state.filter === "active" ? "" : "secondary"}" data-filter="active">المتبقية</button>
+            <button type="button" class="${state.filter === "done" ? "" : "secondary"}" data-filter="done">المنجزة</button>
+          </div>
+
+          <ul class="sf-list" id="sf-task-list">
+            ${
+              filteredTasks.length
+                ? filteredTasks
+                    .map(
+                      (task) => `
+                <li class="sf-item ${task.done ? "done" : ""}" data-task-id="${task.id}">
+                  <div style="display:flex;align-items:flex-start;gap:10px;flex:1;">
+                    <input type="checkbox" class="sf-toggle-task" ${task.done ? "checked" : ""} style="margin-top:4px;" />
+                    <div>
+                      <div class="sf-title" style="font-weight:600;">${escapeHtml(task.title)}</div>
+                      <div class="sf-meta">
+                        ${task.subject ? `<span class="sf-badge">${escapeHtml(task.subject)}</span>` : ""}
+                        ${task.dueDate ? `<span>📅 ${escapeHtml(task.dueDate)}</span>` : ""}
+                        <span>⚡ ${
+                          task.priority === "high"
+                            ? "عالية"
+                            : task.priority === "low"
+                            ? "منخفضة"
+                            : "متوسطة"
+                        }</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="sf-row-actions">
+                    <button type="button" class="danger sf-delete-task">حذف</button>
+                  </div>
+                </li>
+              `
+                    )
+                    .join("")
+                : `<li class="sf-item" style="justify-content:center;color:#64748b;">لا توجد مهام مطابقة.</li>`
+            }
+          </ul>
+        </section>
+
+        <section class="sf-card">
+          <h2 style="margin:0 0 12px;font-size:18px;">جدول الامتحانات</h2>
+          <form id="sf-exam-form">
+            <input type="text" id="sf-exam-subject" placeholder="اسم المادة / الامتحان" required />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <input type="date" id="sf-exam-date" required />
+              <input type="text" id="sf-exam-room" placeholder="القاعة أو المنصة" />
+            </div>
+            <div style="display:grid;grid-template-columns:1fr auto;gap:8px;">
+              <input type="text" id="sf-exam-notes" placeholder="ملاحظات سريعة" />
+              <button type="submit">إضافة امتحان</button>
+            </div>
+          </form>
+
+          <ul class="sf-list" id="sf-exam-list">
+            ${
+              sortedExams.length
+                ? sortedExams
+                    .map((exam) => {
+                      const diff = daysUntil(exam.date);
+                      const diffLabel =
+                        diff === null
+                          ? ""
+                          : diff < 0
+                          ? "انتهى"
+                          : diff === 0
+                          ? "اليوم"
+                          : `بعد ${diff} يوم`;
+                      return `
+                  <li class="sf-item" data-exam-id="${exam.id}">
+                    <div>
+                      <div style="font-weight:600;">${escapeHtml(exam.subject)}</div>
+                      <div class="sf-meta">
+                        <span>🗓️ ${escapeHtml(exam.date || "-")}</span>
+                        ${diffLabel ? `<span class="sf-badge">${diffLabel}</span>` : ""}
+                        ${exam.room ? `<span>📍 ${escapeHtml(exam.room)}</span>` : ""}
+                        ${exam.notes ? `<span>📝 ${escapeHtml(exam.notes)}</span>` : ""}
+                      </div>
+                    </div>
+                    <div class="sf-row-actions">
+                      <button type="button" class="danger sf-delete-exam">حذف</button>
+                    </div>
+                  </li>
+                `;
+                    })
+                    .join("")
+                : `<li class="sf-item" style="justify-content:center;color:#64748b;">لا توجد امتحانات مسجلة بعد.</li>`
+            }
+          </ul>
+        </section>
+      </div>
+    `;
+
+    bindEvents(root);
+  }
+
+  function bindEvents(root) {
+    const taskForm = root.querySelector("#sf-task-form");
+    taskForm?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const titleInput = root.querySelector("#sf-task-title");
+      const subjectInput = root.querySelector("#sf-task-subject");
+      const dateInput = root.querySelector("#sf-task-date");
+      const priorityInput = root.querySelector("#sf-task-priority");
+
+      const title = titleInput.value.trim();
+      if (!title) return;
+
+      state.tasks.unshift({
+        id: uid("t"),
+        title,
+        subject: subjectInput.value.trim(),
+        dueDate: dateInput.value,
+        priority: priorityInput.value,
+        done: false,
+      });
+
+      saveState();
+      render();
+    });
+
+    const examForm = root.querySelector("#sf-exam-form");
+    examForm?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const subjectInput = root.querySelector("#sf-exam-subject");
+      const dateInput = root.querySelector("#sf-exam-date");
+      const roomInput = root.querySelector("#sf-exam-room");
+      const notesInput = root.querySelector("#sf-exam-notes");
+
+      const subject = subjectInput.value.trim();
+      const date = dateInput.value;
+      if (!subject || !date) return;
+
+      state.exams.push({
+        id: uid("e"),
+        subject,
+        date,
+        room: roomInput.value.trim(),
+        notes: notesInput.value.trim(),
+      });
+
+      saveState();
+      render();
+    });
+
+    const searchInput = root.querySelector("#sf-search");
+    searchInput?.addEventListener("input", (e) => {
+      state.search = e.target.value;
+      saveState();
+      render();
+      const updatedSearch = document.getElementById("sf-search");
+      if (updatedSearch) {
+        updatedSearch.focus();
+        updatedSearch.setSelectionRange(updatedSearch.value.length, updatedSearch.value.length);
+      }
+    });
+
+    root.querySelectorAll("[data-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.filter = btn.dataset.filter;
+        saveState();
+        render();
+      });
+    });
+
+    root.querySelectorAll(".sf-toggle-task").forEach((checkbox) => {
+      checkbox.addEventListener("change", (e) => {
+        const id = e.target.closest("[data-task-id]")?.dataset.taskId;
+        const target = state.tasks.find((t) => t.id === id);
+        if (!target) return;
+        target.done = e.target.checked;
+        saveState();
+        render();
+      });
+    });
+
+    root.querySelectorAll(".sf-delete-task").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const id = e.target.closest("[data-task-id]")?.dataset.taskId;
+        state.tasks = state.tasks.filter((t) => t.id !== id);
+        saveState();
+        render();
+      });
+    });
+
+    root.querySelectorAll(".sf-delete-exam").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const id = e.target.closest("[data-exam-id]")?.dataset.examId;
+        state.exams = state.exams.filter((ex) => ex.id !== id);
+        saveState();
+        render();
+      });
+    });
+
+    root.querySelector("#sf-export-btn")?.addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(state, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "study-final-backup.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    root.querySelector("#sf-reset-btn")?.addEventListener("click", () => {
+      if (!confirm("هل تريد مسح كل المهام والامتحانات والعودة للوضع الافتراضي؟")) return;
+      state = structuredClone(defaultState);
+      saveState();
+      render();
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", render);
+  } else {
+    render();
+  }
+})();
